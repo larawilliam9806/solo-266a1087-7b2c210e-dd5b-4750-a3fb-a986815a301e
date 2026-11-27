@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block title %}维护后台 · 软件手册{% endblock %}
+{% block body %}
+<h1>维护后台</h1>
+<p class="muted">
+  当前线上版本：
+  {% if published %}<strong>构建 #{{ published }}</strong>
+  {% else %}<strong>尚未发布</strong>{% endif %}
+</p>
+
+<section class="card">
+  <h2>提交整版 Markdown</h2>
+  <p class="muted small">
+    上传 zip 包，结构为 <code>pages/**/*.md</code>（支持子目录）与平铺的
+    <code>fragments/*.md</code>。页面中用
+    <code>&lt;!-- fragment: 文件名.md --&gt;</code> 引用一层公共片段。
+    提交后立即快照源文件并开始构建，多次提交可并行。
+  </p>
+  <form method="post" enctype="multipart/form-data" class="upload-form">
+    {% if config.ADMIN_TOKEN %}
+      <label>管理令牌 <input type="password" name="token" required></label>
+    {% endif %}
+    <input type="file" name="package" accept=".zip" required>
+    <button type="submit">提交并构建</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>构建记录</h2>
+  <table class="build-table">
+    <thead>
+      <tr><th>#</th><th>状态</th><th>基准</th><th>页面</th><th>重建/复用</th><th>创建时间</th><th></th></tr>
+    </thead>
+    <tbody>
+      {% for b in builds %}
+      <tr>
+        <td>#{{ b.id }}</td>
+        <td><span class="status status-{{ b.status }}">{{ b.status }}</span></td>
+        <td>{% if b.baseline_id %}#{{ b.baseline_id }}{% else %}—{% endif %}</td>
+        <td>{{ b.page_count }}</td>
+        <td>
+          {% if b.status in ('PUBLISHED', 'DISCARDED') %}
+            {{ (b.rebuilt_pages | from_json) | length }} / {{ b.reused_count }}
+          {% else %}—{% endif %}
+        </td>
+        <td class="small muted">{{ b.created_at }}</td>
+        <td><a href="{{ url_for('build_detail', build_id=b.id) }}">详情</a></td>
+      </tr>
+      {% else %}
+      <tr><td colspan="7" class="muted">还没有构建记录</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+{% endblock %}

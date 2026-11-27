@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}手册首页 · 软件手册{% endblock %}
+{% block body %}
+{% if manifest %}
+  <h1>已发布手册
+    <span class="badge">构建 #{{ manifest.build_id }}</span>
+    <span class="badge muted">{{ manifest.created_at }}</span>
+  </h1>
+  <p class="muted">共 {{ manifest.pages | length }} 个页面</p>
+  <ul class="page-list">
+    {% for page in manifest.pages %}
+      <li>
+        <a href="{{ url_for('view_page', page_id=page.id) }}">{{ page.title }}</a>
+        <code class="muted">{{ page.id }}</code>
+      </li>
+    {% endfor %}
+  </ul>
+{% else %}
+  <h1>暂无已发布版本</h1>
+  <p class="muted">维护者还没有成功发布过手册。请到
+    <a href="{{ url_for('admin') }}">维护后台</a> 提交整版 Markdown。</p>
+{% endif %}
+{% endblock %}

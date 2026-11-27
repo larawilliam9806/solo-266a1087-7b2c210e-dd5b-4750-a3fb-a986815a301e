@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}{{ title }} · 软件手册{% endblock %}
+{% block body %}
+<div class="reader">
+  <aside class="sidebar">
+    <p class="muted small">构建 #{{ manifest.build_id }}</p>
+    <ul class="nav-list">
+      {% for page in manifest.pages %}
+        <li>
+          <a href="{{ url_for('view_page', page_id=page.id) }}"
+             class="{{ 'active' if page.id == page_id else '' }}">{{ page.title }}</a>
+        </li>
+      {% endfor %}
+    </ul>
+  </aside>
+  <article class="content markdown-body">
+    {{ html | safe }}
+  </article>
+</div>
+{% endblock %}

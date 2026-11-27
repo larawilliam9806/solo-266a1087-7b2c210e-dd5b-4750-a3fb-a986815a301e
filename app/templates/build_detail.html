@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}构建 #{{ row.id }} · 软件手册{% endblock %}
+{% block body %}
+<p><a href="{{ url_for('admin') }}">← 返回维护后台</a></p>
+<h1>构建 #{{ row.id }}
+  <span class="status status-{{ row.status }}">{{ row.status }}</span>
+  {% if row.id == published %}<span class="badge">当前线上版</span>{% endif %}
+</h1>
+
+<dl class="meta-grid">
+  <dt>基准版本</dt><dd>{% if row.baseline_id %}构建 #{{ row.baseline_id }}{% else %}无（首次构建）{% endif %}</dd>
+  <dt>页面总数</dt><dd>{{ row.page_count }}</dd>
+  <dt>本次重建</dt><dd>{{ rebuilt | length }} 页</dd>
+  <dt>复用基准 HTML</dt><dd>{{ row.reused_count }} 页</dd>
+  <dt>创建时间</dt><dd>{{ row.created_at }}</dd>
+  <dt>完成时间</dt><dd>{{ row.finished_at or '—' }}</dd>
+</dl>
+
+{% if row.error %}
+  <section class="card error-card">
+    <h2>失败 / 丢弃原因</h2>
+    <pre>{{ row.error }}</pre>
+  </section>
+{% endif %}
+
+<section class="card">
+  <h2>本次重建的页面（{{ rebuilt | length }}）</h2>
+  {% if rebuilt %}
+  <ul class="page-list">
+    {% for pid in rebuilt %}
+      <li>
+        {% if row.status == 'PUBLISHED' %}
+          <a href="{{ url_for('view_page', page_id=pid) }}">{{ pid }}</a>
+        {% else %}
+          <code>{{ pid }}</code>
+        {% endif %}
+      </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+    <p class="muted">没有页面被重建（全部复用基准版 HTML），或构建尚未完成。</p>
+  {% endif %}
+</section>
+{% endblock %}

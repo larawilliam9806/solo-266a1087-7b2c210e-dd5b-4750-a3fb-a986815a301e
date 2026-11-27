@@ -1,0 +1,23 @@
+services:
+  manual:
+    build: .
+    image: incremental-manual:latest
+    ports:
+      - "8000:8000"
+    environment:
+      DATA_DIR: /data
+      # 可选：设置后上传表单需要管理令牌
+      ADMIN_TOKEN: "${ADMIN_TOKEN:-}"
+      SECRET_KEY: "${SECRET_KEY:-change-me}"
+      BUILD_WORKERS: "4"
+    volumes:
+      - manual-data:/data
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz').status==200 else 1)"]
+      interval: 15s
+      timeout: 3s
+      retries: 3
+
+volumes:
+  manual-data:
