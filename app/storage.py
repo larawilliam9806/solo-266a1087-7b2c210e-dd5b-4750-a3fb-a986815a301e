@@ -46,6 +46,7 @@ class Paths:
     def __post_init__(self) -> None:
         self.root = Path(self.root)
         self.builds = self.root / "builds"
+        self.audit_reports = self.root / "audit_reports"
         self.db_file = self.root / "app.db"
         self.current_link = self.root / "current"
         self.commit_lock = threading.Lock()
@@ -61,6 +62,12 @@ class Paths:
 
     def manifest(self, build_id: int) -> Path:
         return self.build_dir(build_id) / "manifest.json"
+
+    def digest(self, build_id: int) -> Path:
+        return self.build_dir(build_id) / "digest.json"
+
+    def audit_report(self, audit_id: int) -> Path:
+        return self.audit_reports / f"{audit_id}.json"
 
     def current_dir(self) -> Path | None:
         link = self.current_link
@@ -81,6 +88,7 @@ def connect(db_file: Path) -> sqlite3.Connection:
 def init_db(paths: Paths) -> None:
     paths.root.mkdir(parents=True, exist_ok=True)
     paths.builds.mkdir(parents=True, exist_ok=True)
+    paths.audit_reports.mkdir(parents=True, exist_ok=True)
     with connect(paths.db_file) as conn:
         conn.executescript(
             """
@@ -98,6 +106,15 @@ def init_db(paths: Paths) -> None:
             CREATE TABLE IF NOT EXISTS meta (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS audits (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                build_id INTEGER NOT NULL,       -- 被核查的已发布构建
+                status TEXT NOT NULL,            -- PENDING/RUNNING/DONE/FAILED
+                error TEXT,
+                summary TEXT,                    -- 统计摘要 JSON
+                created_at TEXT NOT NULL,
+                finished_at TEXT
             );
             """
         )
@@ -269,3 +286,63 @@ def _rmtree(path: Path) -> None:
 
 def load_manifest(build_dir: Path) -> dict[str, Any]:
     return json.loads((build_dir / "manifest.json").read_text(encoding="utf-8"))
+
+
+def load_digest(paths: Paths, build_id: int) -> dict[str, Any] | None:
+    """读取发布摘要；旧版构建没有摘要文件时返回 None。"""
+    path = paths.digest(build_id)
+    if not path.is_file():
+        return None
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+# --------------------------------------------------------------------------- #
+# 产物核查记录
+# --------------------------------------------------------------------------- #
+
+def insert_audit(conn: sqlite3.Connection, build_id: int) -> int:
+    cur = conn.execute(
+        "INSERT INTO audits(build_id, status, created_at) VALUES(?, 'PENDING', ?)",
+        (build_id, now_iso()),
+    )
+    return int(cur.lastrowid)
+
+
+def set_audit_running(conn: sqlite3.Connection, audit_id: int) -> None:
+    conn.execute("UPDATE audits SET status='RUNNING' WHERE id=?", (audit_id,))
+
+
+def finish_audit(
+    conn: sqlite3.Connection,
+    audit_id: int,
+    status: str,
+    *,
+    error: str | None = None,
+    summary: dict[str, Any] | None = None,
+) -> None:
+    conn.execute(
+        """
+        UPDATE audits
+           SET status=?, error=?, summary=?, finished_at=?
+         WHERE id=?
+        """,
+        (
+            status,
+            error,
+            json.dumps(summary or {}, ensure_ascii=False),
+            now_iso(),
+            audit_id,
+        ),
+    )
+
+
+def get_audit(conn: sqlite3.Connection, audit_id: int) -> sqlite3.Row | None:
+    return conn.execute("SELECT * FROM audits WHERE id=?", (audit_id,)).fetchone()
+
+
+def list_audits_for_build(conn: sqlite3.Connection, build_id: int) -> list[sqlite3.Row]:
+    return list(
+        conn.execute(
+            "SELECT * FROM audits WHERE build_id=? ORDER BY id DESC", (build_id,)
+        )
+    )

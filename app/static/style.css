@@ -102,3 +102,21 @@ button {
   .reader { grid-template-columns: 1fr; }
   .sidebar { position: static; }
 }
+/* 产物核查 */
+.status-RUNNING, .status-PENDING { background: #e0e7ff; color: #3730a3; }
+.status-DONE, .status-ok { background: #dcfce7; color: var(--ok); }
+.flag-RELEASE_MISMATCH { background: #fee2e2; color: var(--err); }
+.flag-CHANGED_AFTER_RELEASE { background: #ffedd5; color: #c2410c; }
+.flag-MISSING_AFTER_RELEASE { background: #fecaca; color: #991b1b; }
+.flag-UNKNOWN { background: #fef3c7; color: var(--warn); }
+strong.flag-RELEASE_MISMATCH, strong.flag-CHANGED_AFTER_RELEASE,
+strong.flag-MISSING_AFTER_RELEASE, strong.flag-UNKNOWN { background: none; }
+.audit-table { font-size: 13px; }
+.audit-table td { vertical-align: top; }
+.audit-table .status { margin: 0 4px 4px 0; white-space: nowrap; }
+.hash {
+  font-family: "SF Mono", Menlo, Consolas, monospace;
+  font-size: 11px; color: var(--muted);
+}
+.note-list { margin: 0; padding-left: 18px; }
+.note-list li { padding: 4px 0; }

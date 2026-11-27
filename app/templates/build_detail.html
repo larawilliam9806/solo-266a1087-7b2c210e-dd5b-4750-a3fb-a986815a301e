@@ -41,4 +41,44 @@
     <p class="muted">没有页面被重建（全部复用基准版 HTML），或构建尚未完成。</p>
   {% endif %}
 </section>
+
+<section class="card">
+  <h2>产物核查</h2>
+  <p class="muted small">
+    用该版本提交时快照的 Markdown 与公共片段，按原规则重新渲染，逐页对照
+    重渲染结果、发布时留存的 HTML SHA-256 摘要与现存文件。
+    核查只读取本版本目录，不影响正在进行的构建与发布。
+  </p>
+  {% if row.status == 'PUBLISHED' %}
+  <form method="post" action="{{ url_for('start_audit', build_id=row.id) }}" class="upload-form">
+    {% if config.ADMIN_TOKEN %}
+      <label>管理令牌 <input type="password" name="token" required></label>
+    {% endif %}
+    <button type="submit">对构建 #{{ row.id }} 发起核查</button>
+  </form>
+  {% else %}
+    <p class="muted small">只有已发布（PUBLISHED）的版本可以核查。</p>
+  {% endif %}
+
+  {% if audits %}
+  <table class="build-table">
+    <thead>
+      <tr><th>核查 #</th><th>状态</th><th>发起时间</th><th>完成时间</th><th></th></tr>
+    </thead>
+    <tbody>
+      {% for a in audits %}
+      <tr>
+        <td>#{{ a.id }}</td>
+        <td><span class="status status-{{ a.status }}">{{ a.status }}</span></td>
+        <td class="small muted">{{ a.created_at }}</td>
+        <td class="small muted">{{ a.finished_at or '—' }}</td>
+        <td><a href="{{ url_for('audit_detail', audit_id=a.id) }}">核查报告</a></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="muted small">还没有针对该版本的核查记录。</p>
+  {% endif %}
+</section>
 {% endblock %}

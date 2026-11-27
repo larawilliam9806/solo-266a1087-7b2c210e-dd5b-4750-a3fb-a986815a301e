@@ -18,6 +18,7 @@ import os
 import re
 import shutil
 import sqlite3
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -26,7 +27,19 @@ import markdown
 from . import storage
 from .storage import FRAGMENT_RE, Paths
 
-_MD = markdown.Markdown(extensions=["tables", "fenced_code", "toc", "sane_lists"])
+# markdown.Markdown 实例在 reset/convert 时会改写自身状态，不是线程安全的；
+# 构建线程与核查线程可能并行渲染，因此每个线程持有独立实例。
+_MD_LOCAL = threading.local()
+
+
+def _markdown() -> markdown.Markdown:
+    md = getattr(_MD_LOCAL, "md", None)
+    if md is None:
+        md = markdown.Markdown(
+            extensions=["tables", "fenced_code", "toc", "sane_lists"]
+        )
+        _MD_LOCAL.md = md
+    return md
 
 
 class BuildError(Exception):
@@ -35,6 +48,10 @@ class BuildError(Exception):
 
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
+
+
+def hash_file(path: Path) -> str:
+    return sha256_bytes(path.read_bytes())
 
 
 # --------------------------------------------------------------------------- #
@@ -74,8 +91,9 @@ def render_page(
         return fragments[name]
 
     expanded = FRAGMENT_RE.sub(replace, page_text)
-    _MD.reset()
-    return _MD.convert(expanded)
+    md = _markdown()
+    md.reset()
+    return md.convert(expanded)
 
 
 def extract_title(text: str, page_id: str) -> str:
@@ -225,6 +243,47 @@ def _build(paths: Paths, conn: sqlite3.Connection, build_id: int) -> dict[str, A
     }
 
 
+# --------------------------------------------------------------------------- #
+# 发布摘要：逐页最终 HTML 的 SHA-256
+# --------------------------------------------------------------------------- #
+
+def build_digest(paths: Paths, build_id: int) -> dict[str, Any]:
+    """对本次产物 output/pages 下的每个最终 HTML 计算 SHA-256。
+
+    复用页在构建时已整文件复制到本构建的 output，因此同样按本次产物计算。
+    """
+    pages_root = paths.output(build_id) / "pages"
+    entries: list[dict[str, str]] = []
+    for html_path in sorted(pages_root.rglob("*.html")):
+        if not html_path.is_file():
+            continue
+        rel = html_path.relative_to(pages_root)
+        page_id = rel.with_suffix("").as_posix()
+        entries.append({"id": page_id, "sha256": hash_file(html_path)})
+    return {
+        "build_id": build_id,
+        "algorithm": "SHA-256",
+        "created_at": storage.now_iso(),
+        "pages": entries,
+    }
+
+
+def write_digest(paths: Paths, build_id: int) -> Path:
+    """在发布前把逐页 HTML 摘要写入构建目录，返回摘要文件路径。
+
+    摘要记录失败时由调用方把构建标记为 FAILED 且不切换线上版本，
+    因此该函数内不吞掉任何异常。
+    """
+    digest = build_digest(paths, build_id)
+    target = paths.digest(build_id)
+    tmp = target.with_name(f".digest.tmp.{os.getpid()}")
+    tmp.write_text(
+        json.dumps(digest, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    os.replace(tmp, target)
+    return target
+
+
 def _commit(paths: Paths, conn: sqlite3.Connection, build_id: int, result: dict) -> str:
     """整站已构建成功：与可能并发完成的构建比较，只允许更新的版本发布。"""
     with paths.commit_lock:
@@ -236,6 +295,15 @@ def _commit(paths: Paths, conn: sqlite3.Connection, build_id: int, result: dict)
             ))
             conn.commit()
             return "DISCARDED"
+        # 先留存逐页 HTML 摘要，再原子切换；摘要失败则整次发布失败，线上版不动
+        try:
+            write_digest(paths, build_id)
+        except Exception as exc:  # 任何意外都不能影响线上版
+            storage.finish_build(
+                conn, build_id, "FAILED", error=f"发布摘要记录失败: {exc!r}"
+            )
+            conn.commit()
+            return "FAILED"
         _atomic_swap_link(paths.current_link, paths.build_dir(build_id))
         conn.execute(
             "INSERT OR REPLACE INTO meta(key, value) VALUES('published_id', ?)",

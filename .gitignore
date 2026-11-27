@@ -3,3 +3,4 @@ __pycache__/
 data/
 dist/
 .pytest_cache/
+.venv/

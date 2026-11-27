@@ -17,7 +17,7 @@ from flask import (
     url_for,
 )
 
-from . import builder, storage
+from . import audit, builder, storage
 from .storage import Paths, UploadError
 
 
@@ -31,11 +31,19 @@ def create_app(data_dir: str | os.PathLike[str] | None = None) -> Flask:
     storage.init_db(paths)
     app.extensions["manual_paths"] = paths
     app.jinja_env.filters["from_json"] = json.loads
+    app.jinja_env.filters["short_hash"] = (
+        lambda h: (h[:12] + "…") if h else "—"
+    )
     executor = ThreadPoolExecutor(
         max_workers=int(os.environ.get("BUILD_WORKERS", "4")),
         thread_name_prefix="build",
     )
     app.extensions["manual_executor"] = executor
+    # 核查线程池与构建线程池分离：核查不阻塞新构建，构建也不阻塞核查
+    audit_executor = ThreadPoolExecutor(
+        max_workers=2, thread_name_prefix="audit"
+    )
+    app.extensions["manual_audit_executor"] = audit_executor
 
     def db() -> sqlite3.Connection:
         return storage.connect(paths.db_file)
@@ -58,6 +66,29 @@ def create_app(data_dir: str | os.PathLike[str] | None = None) -> Flask:
                 c.close()
 
         executor.submit(job)
+
+    def submit_audit(audit_id: int, target_build_id: int) -> None:
+        """启动产物核查。
+
+        核查只读取所选版本目录的文件，与构建/发布互不阻塞；
+        同步模式（SYNC_BUILDS=1）下在请求线程内执行，便于测试。
+        """
+        if app.config["SYNC_BUILDS"]:
+            c = db()
+            try:
+                audit.run_audit(paths, c, audit_id, target_build_id)
+            finally:
+                c.close()
+            return
+
+        def job() -> None:
+            c = storage.connect(paths.db_file)
+            try:
+                audit.run_audit(paths, c, audit_id, target_build_id)
+            finally:
+                c.close()
+
+        audit_executor.submit(job)
 
     def current_manifest() -> dict | None:
         cur = paths.current_dir()
@@ -167,10 +198,60 @@ def create_app(data_dir: str | os.PathLike[str] | None = None) -> Flask:
                 abort(404)
             rebuilt = json.loads(row["rebuilt_pages"] or "[]")
             published = storage.get_published_id(conn)
+            audits = storage.list_audits_for_build(conn, build_id)
         finally:
             conn.close()
         return render_template(
-            "build_detail.html", row=row, rebuilt=rebuilt, published=published
+            "build_detail.html",
+            row=row,
+            rebuilt=rebuilt,
+            published=published,
+            audits=audits,
+        )
+
+    @app.post("/admin/builds/<int:build_id>/audit")
+    def start_audit(build_id: int):
+        if not require_admin():
+            flash("管理令牌不正确", "error")
+            return redirect(url_for("admin"))
+        conn = db()
+        try:
+            row = storage.get_build(conn, build_id)
+            if row is None:
+                abort(404)
+            if row["status"] != "PUBLISHED":
+                flash("只能核查已发布（PUBLISHED）的构建版本", "error")
+                return redirect(url_for("build_detail", build_id=build_id))
+            audit_id = storage.insert_audit(conn, build_id)
+            conn.commit()
+        finally:
+            conn.close()
+        submit_audit(audit_id, build_id)
+        flash(f"已启动构建 #{build_id} 的产物核查（核查任务 #{audit_id}）", "ok")
+        return redirect(url_for("audit_detail", audit_id=audit_id))
+
+    @app.get("/admin/audits/<int:audit_id>")
+    def audit_detail(audit_id: int):
+        conn = db()
+        try:
+            row = storage.get_audit(conn, audit_id)
+            if row is None:
+                abort(404)
+            build_row = storage.get_build(conn, row["build_id"])
+            summary = json.loads(row["summary"] or "{}")
+        finally:
+            conn.close()
+        report = None
+        report_path = paths.audit_report(audit_id)
+        if row["status"] == "DONE" and report_path.is_file():
+            report = json.loads(report_path.read_text(encoding="utf-8"))
+        return render_template(
+            "audit_detail.html",
+            row=row,
+            build_row=build_row,
+            summary=summary,
+            report=report,
+            flag_labels=audit.FLAG_LABELS,
         )
 
     @app.errorhandler(404)

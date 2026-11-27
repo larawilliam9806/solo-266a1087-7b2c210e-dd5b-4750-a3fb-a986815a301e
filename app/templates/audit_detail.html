@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% block title %}核查 #{{ row.id }} · 软件手册{% endblock %}
+{% block body %}
+<p>
+  <a href="{{ url_for('build_detail', build_id=row.build_id) }}">← 返回构建 #{{ row.build_id }}</a>
+</p>
+<h1>产物核查 #{{ row.id }}
+  <span class="status status-{{ row.status }}">{{ row.status }}</span>
+  <span class="badge">被核查版本：构建 #{{ row.build_id }}</span>
+</h1>
+
+<dl class="meta-grid">
+  <dt>发起时间</dt><dd>{{ row.created_at }}</dd>
+  <dt>完成时间</dt><dd>{{ row.finished_at or '—' }}</dd>
+  <dt>发布摘要</dt>
+  <dd>
+    {% if report is not none and report.digest_present %}
+      存在（digest.json，SHA-256）
+    {% elif report is not none %}
+      <strong class="flag-UNKNOWN">缺失（旧版本无摘要）</strong>
+    {% else %}—{% endif %}
+  </dd>
+</dl>
+
+{% if row.error %}
+  <section class="card error-card">
+    <h2>核查失败原因</h2>
+    <pre>{{ row.error }}</pre>
+  </section>
+{% endif %}
+
+{% if report is not none %}
+  {% set s = report.summary %}
+  <section class="card">
+    <h2>结论汇总</h2>
+    <table class="build-table">
+      <thead>
+        <tr>
+          <th>页面总数</th><th>一致</th>
+          <th>发布时已与源码不符</th><th>发布后文件变动</th>
+          <th>发布后文件丢失</th><th>无法判断</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>{{ s.total }}</td>
+          <td>{{ s.ok }}</td>
+          <td>{% if s.release_mismatch %}<strong class="flag-RELEASE_MISMATCH">{{ s.release_mismatch }}</strong>{% else %}0{% endif %}</td>
+          <td>{% if s.changed_after_release %}<strong class="flag-CHANGED_AFTER_RELEASE">{{ s.changed_after_release }}</strong>{% else %}0{% endif %}</td>
+          <td>{% if s.missing_after_release %}<strong class="flag-MISSING_AFTER_RELEASE">{{ s.missing_after_release }}</strong>{% else %}0{% endif %}</td>
+          <td>{% if s.unknown %}<strong class="flag-UNKNOWN">{{ s.unknown }}</strong>{% else %}0{% endif %}</td>
+        </tr>
+      </tbody>
+    </table>
+    <p class="muted small">
+      同一页可以同时带“发布时已与源码不符”和“发布后文件变动/丢失”两类异常，
+      因此各异常列之和可能大于页面总数。
+    </p>
+  </section>
+
+  {% if report.notes %}
+  <section class="card">
+    <h2>核查说明</h2>
+    <ul class="note-list">
+      {% for note in report.notes %}<li class="muted">{{ note }}</li>{% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+
+  <section class="card">
+    <h2>逐页对照（{{ report.pages | length }}）</h2>
+    <table class="build-table audit-table">
+      <thead>
+        <tr>
+          <th>页面</th><th>结论</th>
+          <th>重渲染 hash</th><th>发布摘要 hash</th><th>现存文件 hash</th>
+          <th>无法判断的原因 / 说明</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for p in report.pages %}
+        <tr>
+          <td>
+            <div><strong>{{ p.title }}</strong></div>
+            <code class="muted small">{{ p.id }}</code>
+          </td>
+          <td>
+            {% if not p.flags %}
+              <span class="status status-ok">一致</span>
+            {% else %}
+              {% for f in p.flags %}
+                <span class="status flag-{{ f }}">{{ flag_labels[f] }}</span>
+              {% endfor %}
+            {% endif %}
+          </td>
+          <td><code class="hash" title="{{ p.rerender_hash or '' }}">{{ p.rerender_hash | short_hash }}</code></td>
+          <td><code class="hash" title="{{ p.digest_hash or '' }}">{{ p.digest_hash | short_hash }}</code></td>
+          <td><code class="hash" title="{{ p.current_hash or '' }}">{{ p.current_hash | short_hash }}</code></td>
+          <td class="small muted">
+            {% for r in p.reasons %}<div>{{ r }}</div>{% else %}—{% endfor %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </section>
+{% elif row.status in ('PENDING', 'RUNNING') %}
+  <section class="card">
+    <p>核查正在进行，完成后本页将显示完整报告。可稍后刷新。</p>
+  </section>
+{% endif %}
+{% endblock %}
